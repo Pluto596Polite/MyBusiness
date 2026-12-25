@@ -1052,6 +1052,7 @@
   </div>
 </footer>
 
+<script src="supabase-config.js"></script>
 <script>
 (() => {
   'use strict';
@@ -1096,6 +1097,26 @@
       .map((k) => `${k[0].toUpperCase() + k.slice(1)}: ${data.get(k) || '-'}`).join('\n');
     return `mailto:${TO}?subject=${encodeURIComponent('Quote request — ' + (data.get('business') || 'website'))}&body=${encodeURIComponent(body)}`;
   };
+  // Two independent deliveries: email (FormSubmit) and the admin dashboard (Supabase).
+  const sendEmail = async (data) => {
+    const res = await fetch('https://formsubmit.co/ajax/' + TO, {
+      method: 'POST', headers: { Accept: 'application/json' }, body: data,
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || String(json.success) !== 'true') throw new Error(json.message || res.status);
+  };
+  const saveToDashboard = async (data) => {
+    const db = window.FRONTLINE_DB;
+    if (!db || !db.url || !db.key) throw new Error('dashboard not connected');
+    const limits = { name: 120, business: 160, email: 200, country: 120, package: 80, message: 5000 };
+    const row = Object.fromEntries(Object.entries(limits).map(([k, max]) => [k, (data.get(k) || '').trim().slice(0, max)]));
+    const res = await fetch(db.url + '/rest/v1/enquiries', {
+      method: 'POST',
+      headers: { apikey: db.key, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify(row),
+    });
+    if (!res.ok) throw new Error('dashboard ' + res.status);
+  };
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!form.reportValidity()) return;
@@ -1105,11 +1126,7 @@
     btn.disabled = true;
     statusEl.textContent = 'Sending…';
     try {
-      const res = await fetch('https://formsubmit.co/ajax/' + TO, {
-        method: 'POST', headers: { Accept: 'application/json' }, body: data,
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || String(json.success) !== 'true') throw new Error(json.message || res.status);
+      await Promise.any([sendEmail(data), saveToDashboard(data)]); // one success is enough
       const done = document.createElement('div');
       done.className = 'form-done';
       done.innerHTML = '<h3>Thank you — message received.</h3><p>You\'ll get a reply by email, usually the same working day. Your free preview follows within about three working days.</p>';
